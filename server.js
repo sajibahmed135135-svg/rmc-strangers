@@ -32,6 +32,7 @@ button.g{background:#222}button:disabled{opacity:.4}
   <p>২. ব্যক্তিগত তথ্য (নাম, ফোন, আইডি, ঠিকানা) শেয়ার করবেন না। কোনো লিংক পাঠানো নিষেধ।</p>
   <p>৩. শুধুমাত্র ১৮+ বয়সীরা চ্যাট করতে পারবেন।</p>
   <p>৪. রিপোর্ট জমা পড়লে ২৪ ঘণ্টার জন্য ব্যান হতে পারে। চ্যাট কোথাও সেভ হয় না।</p></div>
+ <input id="code" type="password" placeholder="অ্যাক্সেস কোড" style="display:none;background:#111;border:1px solid #333;color:#fff;border-radius:10px;padding:12px;font-size:16px">
  <label><input type="checkbox" id="ok"> নিয়মগুলো মেনে চলবো • আমার বয়স ১৮+</label>
  <button id="start" disabled>Start Chatting</button>
  <div class="sub" id="onl">0 Online</div>
@@ -48,6 +49,9 @@ $("ok").onchange=()=>$("start").disabled=!$("ok").checked;
 function add(t,c){const d=document.createElement("div");d.className="m "+c;d.textContent=t;$("msgs").appendChild(d);$("msgs").scrollTop=1e9}
 function connect(){ws=new WebSocket((location.protocol=="https:"?"wss://":"ws://")+location.host);
  ws.onmessage=e=>{const m=JSON.parse(e.data);
+  if(m.t=="cfg")$("code").style.display=m.c?"block":"none";
+  if(m.t=="authok"){if($("code").value)localStorage.setItem("rc",$("code").value);$("gate").classList.remove("on");$("chat").classList.add("on");find()}
+  if(m.t=="authfail")alert("ভুল কোড। RMC-র গ্রুপ থেকে সঠিক কোড নিন।");
   if(m.t=="online"){$("onl").textContent=m.n+" Online";$("onl2").textContent=m.n+" Online"}
   if(m.t=="wait"){paired=false;add("অপরিচিত কাউকে খোঁজা হচ্ছে...","sys")}
   if(m.t=="paired"){paired=true;add("একজন অপরিচিতের সাথে কানেক্ট হয়েছে। হাই বলুন!","sys")}
@@ -56,10 +60,12 @@ function connect(){ws=new WebSocket((location.protocol=="https:"?"wss://":"ws://
   if(m.t=="left"){paired=false;$("ty").textContent="";add("অপরিচিত ব্যক্তি চ্যাট ছেড়ে চলে গেছে।","sys")}
   if(m.t=="warn")add(m.x,"sys");
   if(m.t=="banned"){document.body.innerHTML='<div style="margin:auto;text-align:center;padding:24px"><h2>অ্যাক্সেস সাময়িকভাবে বন্ধ</h2><p>কমিউনিটি নিয়ম লঙ্ঘনের কারণে আপনাকে ২৪ ঘণ্টার জন্য ব্যান করা হয়েছে।</p></div>'}
- };ws.onclose=()=>setTimeout(connect,2000)}
+ };ws.onopen=()=>{if($("chat").classList.contains("on"))auth()};ws.onclose=()=>setTimeout(connect,2000)}
 connect();
+$("code").value=localStorage.getItem("rc")||"";
+function auth(){ws.send(JSON.stringify({t:"auth",code:$("code").value}))}
 function find(){$("msgs").innerHTML="";ws.send(JSON.stringify({t:"find"}))}
-$("start").onclick=()=>{$("gate").classList.remove("on");$("chat").classList.add("on");find()};
+$("start").onclick=auth;
 $("next").onclick=find;
 $("rep").onclick=()=>{if(paired&&confirm("এই ব্যক্তিকে রিপোর্ট করবেন?")){ws.send(JSON.stringify({t:"report"}));add("রিপোর্ট জমা হয়েছে।","sys");find()}};
 function send(){const v=$("in").value.trim();if(!v||!paired)return;ws.send(JSON.stringify({t:"msg",x:v}));add(v,"me");$("in").value=""}
@@ -67,8 +73,22 @@ $("send").onclick=send;$("in").onkeydown=e=>{if(e.key=="Enter")send();else if(pa
 </script></body></html>`;
 
 const server = http.createServer((req, res) => {
-  res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-  res.end(PAGE);
+  const u = new URL(req.url, "http://x");
+  const html = b => { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); res.end(b); };
+  if (u.pathname.startsWith("/admin")) {
+    if (!ADMIN || u.searchParams.get("key") !== ADMIN) { res.writeHead(404); return res.end("Not found"); }
+    const k = encodeURIComponent(ADMIN);
+    if (u.pathname === "/admin/ban") {
+      const id = +u.searchParams.get("id");
+      wss.clients.forEach(c => { if (c.id === id) { bans.set(c.ip, Date.now() + BAN_MS); send(c, { t: "banned" }); c.close(); } });
+    }
+    if (u.pathname === "/admin/unban") bans.delete(u.searchParams.get("ip"));
+    let rows = "", bl = "";
+    wss.clients.forEach(c => { rows += `<p>#${c.id} ${c.partner ? "↔ #" + c.partner.id : "(একা)"} রিপোর্ট: ${reports.get(c.ip) || 0} <a href="/admin/ban?key=${k}&id=${c.id}" style="color:#f88">Ban</a></p>`; });
+    bans.forEach((t, ip) => { if (t > Date.now()) bl += `<p>${ip} <a href="/admin/unban?key=${k}&ip=${encodeURIComponent(ip)}" style="color:#8f8">Unban</a></p>`; });
+    return html(`<meta name=viewport content="width=device-width,initial-scale=1"><body style="font-family:sans-serif;padding:16px;background:#111;color:#eee"><h3>Online: ${wss.clients.size}</h3>${rows}<h3>Banned</h3>${bl || "নেই"}<p><a href="/admin?key=${k}" style="color:#8cf">Refresh</a></p>`);
+  }
+  html(PAGE);
 });
 const wss = new WebSocketServer({ server, maxPayload: 2048 });
 
@@ -77,6 +97,13 @@ const bans = new Map();    // ip -> unban timestamp
 const reports = new Map(); // ip -> count
 const BAN_MS = 24 * 3600 * 1000, REPORTS_TO_BAN = 3;
 const BAD = /(https?:\/\/|www\.|\.com|\.net|\.bd|t\.me|fb\.com|(\+?88)?01[3-9]\d{8})/i;
+
+const ACCESS = process.env.ACCESS_CODE || "";
+const ADMIN = process.env.ADMIN_KEY || "";
+let seq = 0;
+const WORDS = ["fuck", "bitch", "madarchod", "magi", "khanki", "chudi", "chuda", "bokachoda", "haramjada", "মাদারচোদ", "খানকি", "মাগি", "চুদি", "বোকাচোদা", "হারামজাদা"]
+  .concat((process.env.BAD_WORDS || "").split(",").map(w => w.trim().toLowerCase()).filter(Boolean));
+const BADW = new RegExp(WORDS.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "i");
 
 const send = (ws, o) => ws.readyState === 1 && ws.send(JSON.stringify(o));
 const online = () => wss.clients.size;
@@ -102,10 +129,18 @@ wss.on("connection", (ws, req) => {
   ws.last = 0;
   const until = bans.get(ws.ip);
   if (until && until > Date.now()) { send(ws, { t: "banned" }); return ws.close(); }
+  ws.id = ++seq; ws.authed = false; ws.fails = 0;
+  send(ws, { t: "cfg", c: !!ACCESS });
   broadcast();
 
   ws.on("message", raw => {
     let m; try { m = JSON.parse(raw); } catch { return; }
+    if (m.t === "auth") {
+      if (!ACCESS || m.code === ACCESS) { ws.authed = true; return send(ws, { t: "authok" }); }
+      if (++ws.fails >= 5) { bans.set(ws.ip, Date.now() + 600000); send(ws, { t: "banned" }); return ws.close(); }
+      return send(ws, { t: "authfail" });
+    }
+    if (!ws.authed) return;
     if (m.t === "find") return find(ws);
     if (!ws.partner) return;
     if (m.t === "typing") return send(ws.partner, { t: "typing" });
@@ -114,7 +149,7 @@ wss.on("connection", (ws, req) => {
       if (now - ws.last < 400) return;
       ws.last = now;
       const x = m.x.slice(0, 500);
-      if (BAD.test(x)) return send(ws, { t: "warn", x: "লিংক ও ফোন নম্বর পাঠানো নিষেধ।" });
+      if (BAD.test(x) || BADW.test(x.toLowerCase())) return send(ws, { t: "warn", x: "লিংক, ফোন নম্বর ও গালিগালাজ পাঠানো নিষেধ।" });
       send(ws.partner, { t: "msg", x });
     }
     if (m.t === "report") {
